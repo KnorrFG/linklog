@@ -1,0 +1,71 @@
+use std::{
+    cell::{LazyCell, OnceCell},
+    env, fs,
+    path::PathBuf,
+    time,
+};
+
+use anyhow::{Context, Result, anyhow};
+use clap::{Parser, Subcommand};
+
+use linklog::config;
+
+#[derive(Debug, Parser)]
+#[command(version, about, long_about = None)]
+
+struct Cli {
+    #[command(subcommand)]
+    subcommand: Command,
+}
+
+#[derive(Debug, Subcommand)]
+/// Add a new link
+enum Command {
+    Add {
+        /// The link to add
+        link: String,
+
+        #[arg(short, long)]
+        /// A description.
+        description: Option<String>,
+
+        #[arg(short, long)]
+        /// A title.
+        title: Option<String>,
+
+        #[arg(short, long)]
+        /// A list of tags to apply
+        tags: Vec<String>,
+    },
+}
+
+fn main() -> Result<()> {
+    let conf_path = dirs::config_dir()
+        .ok_or(anyhow!("Couldn't find config dir"))?
+        .join("linklog.toml");
+    let path_str = conf_path.to_string_lossy();
+
+    if !conf_path.exists() {
+        println!(
+            "It seems you don't have a config yet. I'm creating a default config at: {path_str}.\n\
+                  Please edit it as you see fit"
+        );
+        fs::write(conf_path, config::get_default())
+            .with_context(|| format!("Creating config at: {path_str}"))?;
+    } else {
+        let conf = config::load(&conf_path)
+            .with_context(|| format!("Couldn't load config at: {path_str}"))?;
+        let app = LinkLog::new(conf);
+        let args = Cli::parse();
+        match args.subcommand {
+            Command::Add {
+                link,
+                description,
+                title,
+                tags,
+            } => app.add_link(&link, title, description, tags)?,
+        }
+    }
+
+    Ok(())
+}
