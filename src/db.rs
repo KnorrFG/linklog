@@ -1,9 +1,11 @@
 use std::{fs, path::Path};
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
-use rusqlite::Connection;
+use anyhow::{Context, Result, anyhow, bail};
+use rusqlite::{Connection, OptionalExtension, Transaction};
 
-struct Db {
+use crate::Entry;
+
+pub struct Db {
     connection: Connection,
 }
 
@@ -13,8 +15,8 @@ pub(crate) fn open(db_path: &Path) -> Result<Db> {
         fs::create_dir_all(parent_dir)
             .with_context(|| format!("Creating parent directory for db at: {parent_dir:?}"))?;
         let connection = Connection::open(db_path).context("Opening db file")?;
-        let mut res = Db { connection };
-        res.initialize_db().context("Initializing db")?;
+        let res = Db { connection };
+        res.initialize().context("Initializing db")?;
         Ok(res)
     } else {
         let connection = Connection::open(db_path).context("Opening db file")?;
@@ -23,6 +25,46 @@ pub(crate) fn open(db_path: &Path) -> Result<Db> {
 }
 
 impl Db {
+    fn get_all_entries(&self) -> Result<Vec<Entry>> {
+        let mut stmt = self
+            .connection
+            .prepare("select rowid, title, link, description from entries")
+            .context("Preparing fetch all")?;
+        let entry_data: Vec<(u64, String, String, String)> = stmt
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
+            .map(|r| r.map_err(anyhow::Error::from))
+            .collect::<Result<_>>()?;
+
+        entry_data
+            .into_iter()
+            .map(|(id, title, link, description)| {
+                let tags = self
+                    .get_tags_for_entry_with_id(id)
+                    .with_context(|| format!("Querying tags for entry '{id} - {link}'"))?;
+                anyhow::Ok(Entry {
+                    link,
+                    title,
+                    description,
+                    tags,
+                })
+            })
+            .collect()
+    }
+
+    fn get_tags_for_entry_with_id(&self, id: u64) -> Result<Vec<String>> {
+        let mut stmt = self.connection.prepare(
+            "
+            select name from
+            tag_assignments right join tags on tags.rowid = tag_assignments.tag_id
+            where entry_id = ?1",
+        )?;
+        stmt.query_map([id], |row| -> Result<String, _> { row.get(0) })?
+            .map(|res| res.map_err(anyhow::Error::from))
+            .collect()
+    }
+
     pub(crate) fn add_entry(&mut self, entry: &crate::Entry) -> Result<()> {
         if self
             .link_exists(&entry.link)
@@ -37,9 +79,7 @@ impl Db {
             .context("starting transaction")?;
 
         tx.execute(
-            "
-                insert into entries (link, title, description) values (?1, ?2, ?3)
-            ",
+            "insert into entries (link, title, description) values (?1, ?2, ?3)",
             (&entry.link, &entry.title, &entry.description),
         )
         .context("Adding first query")?;
@@ -49,9 +89,23 @@ impl Db {
             .context("querying new entries rowid")?;
 
         for tag in &entry.tags {
-            let id = self
-                .get_tag_id(tag)
-                .with_context(|| format!("Querying id for tag: {tag}"))?;
+            let opt_tag_id =
+                get_tag_id(&tx, tag).with_context(|| format!("Querying id for tag: {tag}"))?;
+
+            let tag_id = if let Some(id) = opt_tag_id {
+                id
+            } else {
+                tx.execute("insert into tags (name) values (?1)", (tag,))
+                    .context("Adding tag")?;
+                tx.query_one("SELECT last_insert_ROWID()", (), |row| Ok(row.get(0)?))
+                    .context("querying new tag rowid")?
+            };
+
+            tx.execute(
+                "insert into tag_assignments (tag_id, entry_id) values (?1, ?2)",
+                (tag_id, entry_id),
+            )
+            .context("inserting tag assignment")?;
         }
 
         tx.commit().context("Running transaction")?;
@@ -59,14 +113,15 @@ impl Db {
     }
 
     fn link_exists(&mut self, link: &str) -> Result<bool> {
-        self.connection.query_one(
-            "SELECT exists(SELECT 1 FROM users WHERE username = ?1) AS row_exists;",
+        let res = self.connection.query_one(
+            "SELECT exists(SELECT 1 FROM entries WHERE link = ?1) AS row_exists;",
             (link,),
-            |row| Ok(row.get(0)? == 1),
-        )??
+            |row| row.get(0).map(|x: u64| x == 1),
+        );
+        Ok(res.context("query link exists")?)
     }
 
-    fn initialize_db(&mut self) -> Result<()> {
+    fn initialize(&self) -> Result<()> {
         let Db { connection } = self;
         connection
             .execute(
@@ -86,6 +141,48 @@ impl Db {
                 (), // empty list of parameters.
             )
             .context("Creating tag_assignments table")?;
+        Ok(())
+    }
+}
+
+fn get_tag_id(tx: &Transaction, tag: &str) -> Result<Option<u64>> {
+    let opt_id = tx
+        .query_one("select rowid from tags where name = ?1", (tag,), |row| {
+            Ok(row.get(0)?)
+        })
+        .optional();
+    Ok(opt_id.context("Querying tag id")?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn basic() -> Result<()> {
+        let connection = Connection::open_in_memory().context("Open in memory")?;
+        let mut db = Db { connection };
+        db.initialize().context("Initialize")?;
+
+        let entry1 = Entry {
+            link: "a link".into(),
+            title: "a title".into(),
+            description: "a descrpition".into(),
+            tags: vec!["1".into(), "2".into()],
+        };
+
+        let entry2 = Entry {
+            link: "b link".into(),
+            title: "b title".into(),
+            description: "b descrpition".into(),
+            tags: vec!["2".into(), "3".into()],
+        };
+
+        db.add_entry(&entry1).context("Adding 1")?;
+        db.add_entry(&entry2).context("Adding 2")?;
+
+        let entries = db.get_all_entries().context("get all entries")?;
+        assert_eq!(vec![entry1, entry2], entries);
         Ok(())
     }
 }

@@ -8,10 +8,11 @@ use anyhow::{Context, Result, anyhow, ensure};
 pub mod config;
 mod db;
 
-struct LinkLog {
+pub struct LinkLog {
     config: config::Config,
 }
 
+#[derive(Debug, PartialEq)]
 struct Entry {
     link: String,
     title: String,
@@ -20,11 +21,11 @@ struct Entry {
 }
 
 impl LinkLog {
-    fn new(config: config::Config) -> Self {
+    pub fn new(config: config::Config) -> Self {
         Self { config }
     }
 
-    fn add_link(
+    pub fn add_link(
         &self,
         link: String,
         title: Option<String>,
@@ -32,14 +33,14 @@ impl LinkLog {
         tags: Vec<String>,
     ) -> Result<()> {
         println!("Trying to fetch title ...");
-        let entry = if let Some(title) = title
-            && let Some(description) = description
+        let entry = if let Some(title) = &title
+            && let Some(description) = &description
             && tags.len() > 0
         {
             Entry {
                 link,
-                title,
-                description,
+                title: title.into(),
+                description: description.into(),
                 tags,
             }
         } else {

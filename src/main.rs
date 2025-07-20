@@ -8,7 +8,7 @@ use std::{
 use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand};
 
-use linklog::config;
+use linklog::{LinkLog, config};
 
 #[derive(Debug, Parser)]
 #[command(version, about, long_about = None)]
@@ -50,7 +50,7 @@ fn main() -> Result<()> {
             "It seems you don't have a config yet. I'm creating a default config at: {path_str}.\n\
                   Please edit it as you see fit"
         );
-        fs::write(conf_path, config::get_default())
+        fs::write(&conf_path, config::get_default())
             .with_context(|| format!("Creating config at: {path_str}"))?;
     } else {
         let conf = config::load(&conf_path)
@@ -63,7 +63,7 @@ fn main() -> Result<()> {
                 description,
                 title,
                 tags,
-            } => app.add_link(&link, title, description, tags)?,
+            } => app.add_link(link, title, description, tags)?,
         }
     }
 
