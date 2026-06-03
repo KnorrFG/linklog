@@ -33,10 +33,19 @@ enum Command {
         /// A title.
         title: Option<String>,
 
-        #[arg(short, long)]
+        #[arg(short = 'g', long)]
         /// A list of tags to apply
         tags: Vec<String>,
     },
+
+    /// List entries
+    Ls {},
+
+    /// List all tags
+    Lstags {},
+
+    /// Remove an entry
+    Rm { id: u64 },
 }
 
 fn main() -> Result<()> {
@@ -57,6 +66,8 @@ fn main() -> Result<()> {
             .with_context(|| format!("Couldn't load config at: {path_str}"))?;
         let app = LinkLog::new(conf);
         let args = Cli::parse();
+        // pager::Pager::with_pager("less -r").setup();
+
         match args.subcommand {
             Command::Add {
                 link,
@@ -64,6 +75,9 @@ fn main() -> Result<()> {
                 title,
                 tags,
             } => app.add_link(link, title, description, tags)?,
+            Command::Ls {} => app.list()?,
+            Command::Rm { id } => app.rm(id)?,
+            Command::Lstags {} => app.list_tags()?,
         }
     }
 

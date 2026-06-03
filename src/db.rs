@@ -25,7 +25,7 @@ pub(crate) fn open(db_path: &Path) -> Result<Db> {
 }
 
 impl Db {
-    fn get_all_entries(&self) -> Result<Vec<Entry>> {
+    pub fn get_entries(&self) -> Result<Vec<(u64, Entry)>> {
         let mut stmt = self
             .connection
             .prepare("select rowid, title, link, description from entries")
@@ -43,12 +43,15 @@ impl Db {
                 let tags = self
                     .get_tags_for_entry_with_id(id)
                     .with_context(|| format!("Querying tags for entry '{id} - {link}'"))?;
-                anyhow::Ok(Entry {
-                    link,
-                    title,
-                    description,
-                    tags,
-                })
+                anyhow::Ok((
+                    id,
+                    Entry {
+                        link,
+                        title,
+                        description,
+                        tags,
+                    },
+                ))
             })
             .collect()
     }
@@ -73,10 +76,7 @@ impl Db {
             bail!("Link is already in db. Bailing.");
         }
 
-        let tx = self
-            .connection
-            .transaction()
-            .context("starting transaction")?;
+        let tx = self.mk_transaction()?;
 
         tx.execute(
             "insert into entries (link, title, description) values (?1, ?2, ?3)",
@@ -112,6 +112,13 @@ impl Db {
         Ok(())
     }
 
+    fn mk_transaction(&mut self) -> Result<Transaction<'_>, anyhow::Error> {
+        Ok(self
+            .connection
+            .transaction()
+            .context("starting transaction")?)
+    }
+
     fn link_exists(&mut self, link: &str) -> Result<bool> {
         let res = self.connection.query_one(
             "SELECT exists(SELECT 1 FROM entries WHERE link = ?1) AS row_exists;",
@@ -143,6 +150,60 @@ impl Db {
             .context("Creating tag_assignments table")?;
         Ok(())
     }
+
+    pub(crate) fn rm_entry_with_id(&mut self, id: u64) -> Result<()> {
+        let tag_ids = self
+            .get_tag_ids_for_entry_with_id(id)
+            .context("getting tag_ids")?;
+        let tx = self.mk_transaction()?;
+        tx.execute("delete from entries where rowid = ?1", (id,))
+            .context("deleting entry")?;
+
+        tx.execute("delete from tag_assignments where entry_id = ?1", (id,))
+            .context("deleting tag assignments")?;
+
+        for tag_id in tag_ids {
+            if tag_is_unused(&tx, tag_id).context("Checking if tag is still in use")? {
+                tx.execute("delete from tags where rowid = ?1", (tag_id,))
+                    .context("removing tags")?;
+            }
+        }
+
+        tx.commit().context("commiting transaction")?;
+        Ok(())
+    }
+
+    fn get_tag_ids_for_entry_with_id(&self, id: u64) -> Result<Vec<u64>> {
+        let mut stmt = self
+            .connection
+            .prepare(" select rowid from tag_assignments  where entry_id = ?1")?;
+        stmt.query_map([id], |row| -> Result<u64, _> { row.get(0) })?
+            .map(to_anyhow)
+            .collect()
+    }
+
+    pub fn get_tags(&self) -> Result<Vec<String>> {
+        let mut stmt = self.connection.prepare("select name from tags")?;
+        stmt.query_map([], |row| -> Result<String, _> { row.get(0) })?
+            .map(to_anyhow)
+            .collect()
+    }
+}
+
+fn to_anyhow<T, E>(res: Result<T, E>) -> Result<T>
+where
+    anyhow::Error: From<E>,
+{
+    res.map_err(anyhow::Error::from)
+}
+
+fn tag_is_unused(tx: &Transaction<'_>, tag_id: u64) -> Result<bool> {
+    let res = tx.query_one(
+        "SELECT exists(SELECT 1 FROM tag_assignments WHERE tag_id = ?1) AS row_exists;",
+        (tag_id,),
+        |row| row.get(0).map(|x: u64| x == 1),
+    );
+    Ok(!res.context("query tag usage exists")?)
 }
 
 fn get_tag_id(tx: &Transaction, tag: &str) -> Result<Option<u64>> {
@@ -181,8 +242,15 @@ mod tests {
         db.add_entry(&entry1).context("Adding 1")?;
         db.add_entry(&entry2).context("Adding 2")?;
 
-        let entries = db.get_all_entries().context("get all entries")?;
-        assert_eq!(vec![entry1, entry2], entries);
+        let entries = db.get_entries().context("get all entries")?;
+        assert_eq!(vec![(1, entry1), (2, entry2)], entries);
+
+        db.rm_entry_with_id(2).context("rm entry2")?;
+        assert_eq!(db.get_tags().context("Get tags")?, vec!["1", "2"]);
+
+        db.rm_entry_with_id(1).context("rm entry1")?;
+        assert!(db.get_tags().context("Get tags 2")?.is_empty());
+
         Ok(())
     }
 }

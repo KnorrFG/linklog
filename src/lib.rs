@@ -4,6 +4,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, ensure};
+use comfy_table::{ContentArrangement, Table, modifiers::UTF8_ROUND_CORNERS, presets::UTF8_FULL};
 
 pub mod config;
 mod db;
@@ -18,6 +19,12 @@ struct Entry {
     title: String,
     description: String,
     tags: Vec<String>,
+}
+
+impl Entry {
+    pub fn tag_string(&self) -> String {
+        self.tags.join(" ")
+    }
 }
 
 impl LinkLog {
@@ -67,10 +74,14 @@ impl LinkLog {
             "Link and title must not contain newlines"
         );
 
-        let mut db = db::open(&self.config.db_path).context("opening database")?;
+        let mut db = self.open_db()?;
         db.add_entry(&entry).context("adding entry to db")?;
 
         Ok(())
+    }
+
+    fn open_db(&self) -> Result<db::Db, anyhow::Error> {
+        Ok(db::open(&self.config.db_path).context("opening database")?)
     }
 
     fn run_editor_command(&self, tmp_file_path: &std::path::PathBuf) -> Result<()> {
@@ -87,13 +98,50 @@ impl LinkLog {
         );
         Ok(())
     }
+
+    pub fn list(&self) -> Result<()> {
+        let db = self.open_db()?;
+        let entries = db.get_entries().context("Getting entries")?;
+
+        let mut table = Table::new();
+        table
+            .set_header(vec!["Id", "Title", "Tags", "Link"])
+            .load_preset(UTF8_FULL)
+            .apply_modifier(UTF8_ROUND_CORNERS)
+            .set_content_arrangement(ContentArrangement::Dynamic);
+
+        if let Some((w, _)) = term_size::dimensions() {
+            table.set_width(w as u16);
+        }
+
+        for (id, entry) in entries {
+            let tag_string = entry.tag_string();
+            table.add_row(vec![id.to_string(), entry.title, tag_string, entry.link]);
+        }
+
+        println!("{table}");
+        Ok(())
+    }
+
+    pub fn rm(&self, id: u64) -> Result<()> {
+        let mut db = self.open_db()?;
+        db.rm_entry_with_id(id)?;
+        Ok(())
+    }
+
+    pub fn list_tags(&self) -> Result<()> {
+        let db = self.open_db()?;
+        let tags = db.get_tags().context("Querying tags")?;
+        println!("{}", tags.join("\n"));
+        Ok(())
+    }
 }
 
 fn parse_text(content: &str) -> Result<Entry> {
     let lines = content.lines().collect::<Vec<_>>();
     ensure!(lines.len() >= 3, "File doesn't have enough lines");
-    let link = lines[0].trim().into();
-    let title = lines[1].trim().into();
+    let title = lines[0].trim().into();
+    let link = lines[1].trim().into();
     let tags = lines[2]
         .split_whitespace()
         .map(String::from)
@@ -130,7 +178,7 @@ fn fetch_title(link: &str) -> Result<String> {
     let title_e = "</title>";
     let title = || -> Option<String> {
         let start = html.find(title_s)? + title_s.len();
-        let end = html.find(title_e)? + title_e.len();
+        let end = html.find(title_e)?;
         if start < end {
             Some(html[start..end].to_string())
         } else {
