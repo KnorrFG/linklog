@@ -33,7 +33,14 @@ enum Command {
     },
 
     /// List entries
-    Ls {},
+    Ls {
+        #[arg(short = 'F', long)]
+        /// Treat the search string as a literal string instead of a regex
+        fixed_strings: bool,
+
+        /// Search string matched against links and descriptions
+        search: Option<String>,
+    },
 
     /// List all tags
     Lstags {},
@@ -69,7 +76,10 @@ fn main() -> Result<()> {
                 title,
                 tags,
             } => app.add_link(link, title, description, tags)?,
-            Command::Ls {} => app.list()?,
+            Command::Ls {
+                fixed_strings,
+                search,
+            } => app.list(search, fixed_strings)?,
             Command::Rm { id } => app.rm(id)?,
             Command::Lstags {} => app.list_tags()?,
         }

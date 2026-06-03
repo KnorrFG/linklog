@@ -7,6 +7,7 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, ensure};
 use comfy_table::{ContentArrangement, Table, modifiers::UTF8_ROUND_CORNERS, presets::UTF8_FULL};
+use regex::Regex;
 
 pub mod config;
 mod db;
@@ -101,9 +102,10 @@ impl LinkLog {
         Ok(())
     }
 
-    pub fn list(&self) -> Result<()> {
+    pub fn list(&self, search: Option<String>, fixed_strings: bool) -> Result<()> {
         let db = self.open_db()?;
         let entries = db.get_entries().context("Getting entries")?;
+        let entries = filter_entries(entries, search.as_deref(), fixed_strings)?;
 
         if io::stdout().is_terminal() {
             print_entry_table(entries);
@@ -127,6 +129,29 @@ impl LinkLog {
         let tags = db.get_tags().context("Querying tags")?;
         println!("{}", tags.join("\n"));
         Ok(())
+    }
+}
+
+fn filter_entries(
+    entries: Vec<(u64, Entry)>,
+    search: Option<&str>,
+    fixed_strings: bool,
+) -> Result<Vec<(u64, Entry)>> {
+    if let Some(search) = search {
+        if fixed_strings {
+            Ok(entries
+                .into_iter()
+                .filter(|(_, entry)| entry.link.contains(search) || entry.description.contains(search))
+                .collect())
+        } else {
+            let search = Regex::new(search).context("Parsing search regex")?;
+            Ok(entries
+                .into_iter()
+                .filter(|(_, entry)| search.is_match(&entry.link) || search.is_match(&entry.description))
+                .collect())
+        }
+    } else {
+        Ok(entries)
     }
 }
 

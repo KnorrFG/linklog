@@ -6,7 +6,7 @@
 
 - `src/main.rs` defines the Clap CLI and subcommands:
   - `llg add <link> [-t title] [-d description] [-g tag ...]`
-  - `llg ls`
+  - `llg ls [-F|--fixed-strings] [search]`
   - `llg lstags`
   - `llg rm <id>`
 - On startup it looks for `$XDG_CONFIG_HOME/linklog.toml` via `dirs::config_dir()`.
@@ -38,7 +38,7 @@
   3. whitespace-separated tags
   4. remaining lines as description
 - Links and titles may not contain newlines; at least one tag is required when parsing edited text.
-- `list` prints the old `comfy-table` table when stdout is a terminal, and one tab-separated line per entry (`id<TAB>title<TAB>tags<TAB>link`) when stdout is piped or redirected.
+- `list` optionally accepts a search string, matched against each entry's link and description. Searches are regexes by default; `-F`/`--fixed-strings` treats the search as a literal substring. It prints the old `comfy-table` table when stdout is a terminal, and one tab-separated line per entry (`id<TAB>title<TAB>tags<TAB>link`) when stdout is piped or redirected.
 - `rm` removes one entry by SQLite rowid.
 - `list_tags` prints all tag names, one per line.
 
