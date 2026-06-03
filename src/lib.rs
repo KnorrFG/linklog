@@ -102,10 +102,10 @@ impl LinkLog {
         Ok(())
     }
 
-    pub fn list(&self, search: Option<String>, fixed_strings: bool) -> Result<()> {
+    pub fn list(&self, search: Option<String>, fixed_strings: bool, tags: Vec<String>) -> Result<()> {
         let db = self.open_db()?;
         let entries = db.get_entries().context("Getting entries")?;
-        let entries = filter_entries(entries, search.as_deref(), fixed_strings)?;
+        let entries = filter_entries(entries, search.as_deref(), fixed_strings, &tags)?;
 
         if io::stdout().is_terminal() {
             print_entry_table(entries);
@@ -127,7 +127,15 @@ impl LinkLog {
     pub fn list_tags(&self) -> Result<()> {
         let db = self.open_db()?;
         let tags = db.get_tags().context("Querying tags")?;
-        println!("{}", tags.join("\n"));
+
+        if io::stdout().is_terminal() {
+            print_tag_table(tags);
+        } else {
+            for (tag, usage_count) in tags {
+                println!("{tag}\t{usage_count}");
+            }
+        }
+
         Ok(())
     }
 }
@@ -136,18 +144,28 @@ fn filter_entries(
     entries: Vec<(u64, Entry)>,
     search: Option<&str>,
     fixed_strings: bool,
+    tags: &[String],
 ) -> Result<Vec<(u64, Entry)>> {
-    if let Some(search) = search {
+    let entries = entries
+        .into_iter()
+        .filter(|(_, entry)| tags.iter().all(|tag| entry.tags.contains(tag)))
+        .collect::<Vec<_>>();
+
+    if let Some(search) = search.filter(|search| !search.is_empty()) {
         if fixed_strings {
             Ok(entries
                 .into_iter()
-                .filter(|(_, entry)| entry.link.contains(search) || entry.description.contains(search))
+                .filter(|(_, entry)| {
+                    entry.link.contains(search) || entry.description.contains(search)
+                })
                 .collect())
         } else {
             let search = Regex::new(search).context("Parsing search regex")?;
             Ok(entries
                 .into_iter()
-                .filter(|(_, entry)| search.is_match(&entry.link) || search.is_match(&entry.description))
+                .filter(|(_, entry)| {
+                    search.is_match(&entry.link) || search.is_match(&entry.description)
+                })
                 .collect())
         }
     } else {
@@ -175,8 +193,30 @@ fn print_entry_table(entries: Vec<(u64, Entry)>) {
     println!("{table}");
 }
 
+fn print_tag_table(tags: Vec<(String, u64)>) {
+    let mut table = Table::new();
+    table
+        .set_header(vec!["Tag", "Count"])
+        .load_preset(UTF8_FULL)
+        .apply_modifier(UTF8_ROUND_CORNERS)
+        .set_content_arrangement(ContentArrangement::Dynamic);
+
+    if let Some((w, _)) = term_size::dimensions() {
+        table.set_width(w as u16);
+    }
+
+    for (tag, usage_count) in tags {
+        table.add_row(vec![tag, usage_count.to_string()]);
+    }
+
+    println!("{table}");
+}
+
 fn parse_text(content: &str) -> Result<Entry> {
-    let lines = content.lines().collect::<Vec<_>>();
+    let lines = content
+        .lines()
+        .filter(|line| !line.starts_with("# linklog:"))
+        .collect::<Vec<_>>();
     ensure!(lines.len() >= 3, "File doesn't have enough lines");
     let title = lines[0].trim().into();
     let link = lines[1].trim().into();
@@ -201,7 +241,7 @@ fn populate_template(
     tags: &[String],
 ) -> String {
     format!(
-        "{title}\n{link}\n{}\n\n{}",
+        "# linklog: title\n{title}\n# linklog: link\n{link}\n# linklog: tags, separated by spaces\n{}\n# linklog: description, optional; all following non-comment lines are used\n\n{}",
         tags.join(" "),
         description.as_deref().unwrap_or("")
     )

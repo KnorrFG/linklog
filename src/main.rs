@@ -38,6 +38,10 @@ enum Command {
         /// Treat the search string as a literal string instead of a regex
         fixed_strings: bool,
 
+        #[arg(short, long)]
+        /// Only show entries with this tag. Can be passed multiple times.
+        tags: Vec<String>,
+
         /// Search string matched against links and descriptions
         search: Option<String>,
     },
@@ -78,8 +82,9 @@ fn main() -> Result<()> {
             } => app.add_link(link, title, description, tags)?,
             Command::Ls {
                 fixed_strings,
+                tags,
                 search,
-            } => app.list(search, fixed_strings)?,
+            } => app.list(search, fixed_strings, tags)?,
             Command::Rm { id } => app.rm(id)?,
             Command::Lstags {} => app.list_tags()?,
         }

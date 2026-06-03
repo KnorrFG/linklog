@@ -179,11 +179,21 @@ impl Db {
             .collect()
     }
 
-    pub fn get_tags(&self) -> Result<Vec<String>> {
-        let mut stmt = self.connection.prepare("select name from tags")?;
-        stmt.query_map([], |row| -> Result<String, _> { row.get(0) })?
-            .map(to_anyhow)
-            .collect()
+    pub fn get_tags(&self) -> Result<Vec<(String, u64)>> {
+        let mut stmt = self.connection.prepare(
+            "
+            select tags.name, count(tag_assignments.entry_id) as usage_count
+            from tags
+            join tag_assignments on tags.rowid = tag_assignments.tag_id
+            group by tags.rowid, tags.name
+            order by usage_count desc, tags.name asc
+            ",
+        )?;
+        stmt.query_map([], |row| -> Result<(String, u64), _> {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .map(to_anyhow)
+        .collect()
     }
 }
 
@@ -239,9 +249,16 @@ mod tests {
 
         let entries = db.get_entries().context("get all entries")?;
         assert_eq!(vec![(1, entry1), (2, entry2)], entries);
+        assert_eq!(
+            db.get_tags().context("Get tags before removal")?,
+            vec![("2".into(), 2), ("1".into(), 1), ("3".into(), 1)]
+        );
 
         db.rm_entry_with_id(2).context("rm entry2")?;
-        assert_eq!(db.get_tags().context("Get tags")?, vec!["1", "2"]);
+        assert_eq!(
+            db.get_tags().context("Get tags")?,
+            vec![("1".into(), 1), ("2".into(), 1)]
+        );
 
         db.rm_entry_with_id(1).context("rm entry1")?;
         assert!(db.get_tags().context("Get tags 2")?.is_empty());
