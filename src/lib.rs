@@ -1,5 +1,7 @@
 use std::{
     env, fs,
+    io::{self, IsTerminal},
+    path::Path,
     time::{self, Duration},
 };
 
@@ -42,7 +44,7 @@ impl LinkLog {
         println!("Trying to fetch title ...");
         let entry = if let Some(title) = &title
             && let Some(description) = &description
-            && tags.len() > 0
+            && !tags.is_empty()
         {
             Entry {
                 link,
@@ -81,10 +83,10 @@ impl LinkLog {
     }
 
     fn open_db(&self) -> Result<db::Db, anyhow::Error> {
-        Ok(db::open(&self.config.db_path).context("opening database")?)
+        db::open(&self.config.db_path).context("opening database")
     }
 
-    fn run_editor_command(&self, tmp_file_path: &std::path::PathBuf) -> Result<()> {
+    fn run_editor_command(&self, tmp_file_path: &Path) -> Result<()> {
         let exit_status = subprocess::Exec::shell(
             self.config
                 .editor_command
@@ -103,23 +105,14 @@ impl LinkLog {
         let db = self.open_db()?;
         let entries = db.get_entries().context("Getting entries")?;
 
-        let mut table = Table::new();
-        table
-            .set_header(vec!["Id", "Title", "Tags", "Link"])
-            .load_preset(UTF8_FULL)
-            .apply_modifier(UTF8_ROUND_CORNERS)
-            .set_content_arrangement(ContentArrangement::Dynamic);
-
-        if let Some((w, _)) = term_size::dimensions() {
-            table.set_width(w as u16);
+        if io::stdout().is_terminal() {
+            print_entry_table(entries);
+        } else {
+            for (id, entry) in entries {
+                println!("{id}\t{}\t{}\t{}", entry.title, entry.tag_string(), entry.link);
+            }
         }
 
-        for (id, entry) in entries {
-            let tag_string = entry.tag_string();
-            table.add_row(vec![id.to_string(), entry.title, tag_string, entry.link]);
-        }
-
-        println!("{table}");
         Ok(())
     }
 
@@ -137,6 +130,26 @@ impl LinkLog {
     }
 }
 
+fn print_entry_table(entries: Vec<(u64, Entry)>) {
+    let mut table = Table::new();
+    table
+        .set_header(vec!["Id", "Title", "Tags", "Link"])
+        .load_preset(UTF8_FULL)
+        .apply_modifier(UTF8_ROUND_CORNERS)
+        .set_content_arrangement(ContentArrangement::Dynamic);
+
+    if let Some((w, _)) = term_size::dimensions() {
+        table.set_width(w as u16);
+    }
+
+    for (id, entry) in entries {
+        let tag_string = entry.tag_string();
+        table.add_row(vec![id.to_string(), entry.title, tag_string, entry.link]);
+    }
+
+    println!("{table}");
+}
+
 fn parse_text(content: &str) -> Result<Entry> {
     let lines = content.lines().collect::<Vec<_>>();
     ensure!(lines.len() >= 3, "File doesn't have enough lines");
@@ -146,7 +159,7 @@ fn parse_text(content: &str) -> Result<Entry> {
         .split_whitespace()
         .map(String::from)
         .collect::<Vec<_>>();
-    ensure!(tags.len() >= 1, "You must define at least one tag");
+    ensure!(!tags.is_empty(), "You must define at least one tag");
     let description = lines[3..].join("\n");
     Ok(Entry {
         link,

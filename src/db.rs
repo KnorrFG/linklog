@@ -85,7 +85,7 @@ impl Db {
         .context("Adding first query")?;
 
         let entry_id: usize = tx
-            .query_one("SELECT last_insert_ROWID()", (), |row| Ok(row.get(0)?))
+            .query_one("SELECT last_insert_ROWID()", (), |row| row.get(0))
             .context("querying new entries rowid")?;
 
         for tag in &entry.tags {
@@ -97,7 +97,7 @@ impl Db {
             } else {
                 tx.execute("insert into tags (name) values (?1)", (tag,))
                     .context("Adding tag")?;
-                tx.query_one("SELECT last_insert_ROWID()", (), |row| Ok(row.get(0)?))
+                tx.query_one("SELECT last_insert_ROWID()", (), |row| row.get(0))
                     .context("querying new tag rowid")?
             };
 
@@ -113,10 +113,7 @@ impl Db {
     }
 
     fn mk_transaction(&mut self) -> Result<Transaction<'_>, anyhow::Error> {
-        Ok(self
-            .connection
-            .transaction()
-            .context("starting transaction")?)
+        self.connection.transaction().context("starting transaction")
     }
 
     fn link_exists(&mut self, link: &str) -> Result<bool> {
@@ -125,7 +122,7 @@ impl Db {
             (link,),
             |row| row.get(0).map(|x: u64| x == 1),
         );
-        Ok(res.context("query link exists")?)
+        res.context("query link exists")
     }
 
     fn initialize(&self) -> Result<()> {
@@ -208,11 +205,9 @@ fn tag_is_unused(tx: &Transaction<'_>, tag_id: u64) -> Result<bool> {
 
 fn get_tag_id(tx: &Transaction, tag: &str) -> Result<Option<u64>> {
     let opt_id = tx
-        .query_one("select rowid from tags where name = ?1", (tag,), |row| {
-            Ok(row.get(0)?)
-        })
+        .query_one("select rowid from tags where name = ?1", (tag,), |row| row.get(0))
         .optional();
-    Ok(opt_id.context("Querying tag id")?)
+    opt_id.context("Querying tag id")
 }
 
 #[cfg(test)]

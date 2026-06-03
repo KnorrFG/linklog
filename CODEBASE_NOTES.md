@@ -38,7 +38,7 @@
   3. whitespace-separated tags
   4. remaining lines as description
 - Links and titles may not contain newlines; at least one tag is required when parsing edited text.
-- `list` prints entries in a `comfy-table` table sized to the terminal when possible.
+- `list` prints the old `comfy-table` table when stdout is a terminal, and one tab-separated line per entry (`id<TAB>title<TAB>tags<TAB>link`) when stdout is piped or redirected.
 - `rm` removes one entry by SQLite rowid.
 - `list_tags` prints all tag names, one per line.
 
@@ -57,8 +57,3 @@
 - `get_tags` returns all tag names.
 - The module has an in-memory unit test for add/list/remove/tag cleanup behavior.
 
-## Things to remember before answering
-
-- This repository currently has no README; this file is the quick orientation map.
-- The project is intentionally small and direct. Prefer local, readable changes over abstractions.
-- There are user working-copy changes in core files; avoid overwriting them unless explicitly asked.

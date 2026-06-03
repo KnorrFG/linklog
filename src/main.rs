@@ -1,9 +1,4 @@
-use std::{
-    cell::{LazyCell, OnceCell},
-    env, fs,
-    path::PathBuf,
-    time,
-};
+use std::fs;
 
 use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand};
@@ -12,7 +7,6 @@ use linklog::{LinkLog, config};
 
 #[derive(Debug, Parser)]
 #[command(version, about, long_about = None)]
-
 struct Cli {
     #[command(subcommand)]
     subcommand: Command,
